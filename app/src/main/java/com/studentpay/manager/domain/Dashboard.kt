@@ -35,11 +35,14 @@ data class DashboardStats(
     val collectedAmount: Long,
     /** The part of [collectedAmount] that came from deleted students. */
     val fromDeletedStudents: Long = 0L,
+    /** Still to collect for this month: the current monthly fee of every due (listed) student. */
+    val dueAmount: Long = 0L,
 )
 
 data class DashboardResult(val rows: List<StudentMonthStatus>, val stats: DashboardStats)
 
-enum class MonthState { PAID, DUE, FUTURE }
+/** NOT_BILLED = before the student's billing start month (never due). */
+enum class MonthState { PAID, DUE, FUTURE, NOT_BILLED }
 
 object Dashboard {
 
@@ -57,12 +60,15 @@ object Dashboard {
         val index = PaidIndex(payments)
         var paid = 0
         var collected = 0L
+        var dueTotal = 0L
         val rows = students.map { s ->
             val target = PaymentRules.targetPeriod(s.type, collectionMonth, collectionYear)
             val payment = index.paymentFor(s.id, target)
             if (payment != null) {
                 paid++
                 collected += payment.amount
+            } else {
+                dueTotal += s.monthlyFee
             }
             StudentMonthStatus(s, target, payment != null, payment?.amount ?: s.monthlyFee)
         }
@@ -82,6 +88,7 @@ object Dashboard {
                 dueCount = students.size - paid,
                 collectedAmount = collected,
                 fromDeletedStudents = fromDeleted,
+                dueAmount = dueTotal,
             ),
         )
     }
@@ -92,17 +99,20 @@ object Dashboard {
      *  - past year            -> DUE
      *  - current year         -> DUE up to and including the current month, FUTURE after
      *  - future year          -> FUTURE
+     * A month before [billingStart] (when known) that was not paid is NOT_BILLED instead.
      */
     fun monthStates(
         studentId: Long,
         year: Int,
         payments: Collection<Payment>,
         today: Period,
+        billingStart: Period? = null,
     ): List<MonthState> {
         val index = PaidIndex(payments)
         return (0..11).map { m ->
             when {
                 index.isPaid(studentId, Period(year, m)) -> MonthState.PAID
+                billingStart != null && Period(year, m) < billingStart -> MonthState.NOT_BILLED
                 year < today.year -> MonthState.DUE
                 year == today.year && m <= today.month -> MonthState.DUE
                 else -> MonthState.FUTURE

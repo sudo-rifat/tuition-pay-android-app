@@ -34,6 +34,13 @@ interface StudentDao {
     @Query("UPDATE students SET deleted_at = NULL WHERE id = :id")
     suspend fun markRestored(id: Long): Int
 
+    /**
+     * PERMANENT removal, only of a student that is already deleted. The foreign key cascades, so their payments
+     * (and the income they represent) are gone too. Used only after an explicit, typed confirmation.
+     */
+    @Query("DELETE FROM students WHERE id = :id AND deleted_at IS NOT NULL")
+    suspend fun purge(id: Long): Int
+
     @Insert
     suspend fun insert(student: StudentEntity): Long
 
@@ -99,6 +106,13 @@ interface PaymentDao {
 
     @Query("UPDATE payments SET paid_at = :paidAt WHERE id = :id")
     suspend fun updateDate(id: Long, paidAt: Long): Int
+
+    /** Correcting a recorded payment: only its amount and date change, never the month it is for. */
+    @Query("UPDATE payments SET amount = :amount, paid_at = :paidAt WHERE id = :id")
+    suspend fun updateAmountAndDate(id: Long, amount: Int, paidAt: Long): Int
+
+    @Query("SELECT * FROM payments")
+    fun observeAll(): Flow<List<PaymentEntity>>
 
     @Query("DELETE FROM payments WHERE id = :id")
     suspend fun delete(id: Long): Int

@@ -18,6 +18,8 @@ data class RawStudent(
     val monthlyFee: Long?,
     /** Epoch millis when the student was deleted; null/absent = active (always absent in legacy files). */
     val deletedAtMillis: Long? = null,
+    /** [Period.index] of the billing start month; absent in legacy and pre-v4 files. */
+    val billingStartIndex: Int? = null,
 )
 
 data class RawPayment(
@@ -44,6 +46,8 @@ data class ImportSummary(
     val datesDefaulted: Int,
     /** Students without a fee got 0 (legacy `monthly_fee || 0`). */
     val feesDefaulted: Int,
+    /** Students with no billing start month: set from their first payment (or the import month). Informational. */
+    val startsDefaulted: Int,
     /**
      * Payments with no recorded amount (every payment of a legacy export) take the student's fee from the
      * file. The real historical amounts of those payments were never stored by the old app.
@@ -100,7 +104,8 @@ object BackupValidator {
                 note("Skipped: $problem")
             } else {
                 if (fee == null) feesDefaulted++
-                students[id!!] = Student(id, name, type!!, (fee ?: 0L).toInt(), r.deletedAtMillis?.takeIf { it > 0L })
+                val start = r.billingStartIndex?.takeIf { it / 12 in BackupLimits.MIN_YEAR..BackupLimits.MAX_YEAR }?.let { Period.fromIndex(it) }
+                students[id!!] = Student(id, name, type!!, (fee ?: 0L).toInt(), r.deletedAtMillis?.takeIf { it > 0L }, start)
             }
         }
 
@@ -151,6 +156,20 @@ object BackupValidator {
             }
         }
 
+        // Students without a billing start: first payment month, else the month of the import.
+        val earliest = HashMap<Long, Int>()
+        for (p in kept.values) earliest.merge(p.studentId, p.period.index) { a, b -> minOf(a, b) }
+        val importDate = java.time.Instant.ofEpochMilli(importedAtMillis).atZone(java.time.ZoneOffset.UTC)
+        val importIndex = importDate.year * 12 + importDate.monthValue - 1
+        var startsDefaulted = 0
+        val finalStudents = students.values.map { s ->
+            if (s.billingStart != null) s
+            else {
+                startsDefaulted++
+                s.copy(billingStart = Period.fromIndex(earliest[s.id] ?: importIndex))
+            }
+        }
+
         val summary = ImportSummary(
             studentsInFile = rawStudents.size,
             paymentsInFile = rawPayments.size,
@@ -162,9 +181,10 @@ object BackupValidator {
             duplicatePaymentsMerged = merged,
             datesDefaulted = datesDefaulted,
             feesDefaulted = feesDefaulted,
+            startsDefaulted = startsDefaulted,
             amountsDefaulted = amountDefaultedKeys.size,
             notes = notes,
         )
-        return ImportPlan(students.values.toList(), kept.values.toList(), summary)
+        return ImportPlan(finalStudents, kept.values.toList(), summary)
     }
 }

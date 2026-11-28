@@ -28,6 +28,12 @@ compiled and run (see README). "Device QA" = needs a manual check on a phone.
 | 21 | *(new)* Fee on each payment; fee edits never change past totals | `payments.amount`, DB v2 + migration, backup field `amount` | Verified (logic, SQL) |
 | 22 | *(new)* Deleted students keep their income: counted on Home/Payments, in Monthly/Yearly reports and backups; restorable | `students.deleted_at`, DB v3 + migration, backup field `deleted_at`, Deleted students screen | Verified (logic, SQL) / Device QA |
 | 23 | *(new)* Reports show **Collected** (default, received in the period) or **Actual** (belongs to the period) | `Reports.*Collected`, `Payment.collectionPeriod`, `ReportBasis` | Verified |
+| 24 | *(new)* Choose the payment date when recording; edit a recorded payment's amount/date | `PaymentDates`, `recordPayments(paidAt)`, `updatePayment`, date picker | Verified (date maths, SQL) / Device QA |
+| 25 | *(new)* Outstanding amount: Home total + banner, per-student months and amount, "still to collect this month" | `Outstanding`, `Student.billingStart` (DB v4), `Dashboard.dueAmount` | Verified |
+| 26 | *(new)* Fingerprint unlock beside the PIN (optional) | platform `BiometricPrompt`, `USE_BIOMETRIC` | Device QA |
+| 27 | *(new)* Share a report PDF directly | `FileProvider` (`cache/reports/`) + share sheet | Device QA |
+| 28 | *(new)* Monthly income chart on Home | Canvas bars from `Reports.yearlyCollected` | Verified (data) / Device QA |
+| 29 | *(new)* Permanently delete an already-deleted student (typed confirmation) | `StudentDao.purge` | Verified (SQL) / Device QA |
 
 ## Intentional differences (all flagged in the README)
 - Reversing a payment can be undone (new).

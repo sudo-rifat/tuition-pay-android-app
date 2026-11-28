@@ -30,6 +30,10 @@ data class Period(val year: Int, val month: Int) : Comparable<Period> {
 
     override fun compareTo(other: Period): Int = index.compareTo(other.index)
 
+    companion object {
+        fun fromIndex(index: Int): Period = Period(Math.floorDiv(index, 12), Math.floorMod(index, 12))
+    }
+
     /** Moves by [n] months (negative = back), carrying across years (Dec + 1 = Jan of next year). */
     fun plusMonths(n: Int): Period {
         val i = index + n
@@ -57,6 +61,11 @@ data class Student(
      * them: their payments are kept, so the income already received is never lost. See StudentPayRepository.
      */
     val deletedAtMillis: Long? = null,
+    /**
+     * First month (the month a fee is FOR) this student is billed from. Months before it are never "due". Null
+     * only for data that predates DB v4 and could not be derived; outstanding dues then fall back to the first payment.
+     */
+    val billingStart: Period? = null,
 ) {
     val isDeleted: Boolean get() = deletedAtMillis != null
 }

@@ -33,6 +33,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.studentpay.manager.R
 import com.studentpay.manager.ui.home.HomeScreen
+import com.studentpay.manager.ui.home.OutstandingScreen
 import com.studentpay.manager.ui.lock.PinSetupScreen
 import com.studentpay.manager.ui.lock.UnlockScreen
 import com.studentpay.manager.ui.payments.PaymentsScreen
@@ -61,6 +62,7 @@ object Routes {
     const val CHANGE_PIN = "change_pin"
     const val HELP = "help"
     const val DELETED = "deleted_students"
+    const val OUTSTANDING = "outstanding"
 
     fun studentDetail(id: Long) = "student/$id"
     /** id 0 = new student. */
@@ -124,6 +126,7 @@ private fun MainScaffold(vm: AppViewModel) {
                 HomeScreen(
                     onOpenStudent = { nav.navigate(Routes.studentDetail(it)) },
                     onAddStudent = { nav.navigate(Routes.studentForm()) },
+                    onOpenOutstanding = { nav.navigate(Routes.OUTSTANDING) },
                 )
             }
             composable(Routes.STUDENTS) {
@@ -180,6 +183,12 @@ private fun MainScaffold(vm: AppViewModel) {
             composable(Routes.CHANGE_PIN) { ChangePinScreen(vm, onBack = { nav.popBackStack() }) }
             composable(Routes.HELP) { HelpScreen(onBack = { nav.popBackStack() }) }
             composable(Routes.DELETED) { DeletedStudentsScreen(onBack = { nav.popBackStack() }) }
+            composable(Routes.OUTSTANDING) {
+                OutstandingScreen(
+                    onBack = { nav.popBackStack() },
+                    onOpenStudent = { nav.navigate(Routes.studentDetail(it)) },
+                )
+            }
         }
     }
 }

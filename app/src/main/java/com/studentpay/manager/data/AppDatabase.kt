@@ -12,6 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * Version 2 = payments record the amount charged at the time (`amount`), so editing a student's fee
  *             no longer rewrites past totals.
  * Version 3 = students can be deleted without losing income: `students.deleted_at` (null = active).
+ * Version 4 = `students.billing_start` (first billed month), so outstanding dues start at the right month.
  *
  * Migration rule for every future change: bump [version], add a Migration to [MIGRATIONS], commit the
  * generated schema JSON from app/schemas, and add a MigrationTestHelper test. Never use a destructive fallback:
@@ -19,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 @Database(
     entities = [StudentEntity::class, PaymentEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -57,7 +58,25 @@ abstract class AppDatabase : RoomDatabase() {
             "ALTER TABLE students ADD COLUMN deleted_at INTEGER",
         )
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        /**
+         * v3 -> v4: add the nullable `students.billing_start` (Period.index = year*12+month) and backfill it: the month of the
+         * student's earliest payment, else the current month. Nobody suddenly owes years of "due" months; fix a start
+         * month in the student's edit form if someone was billed earlier than their first payment.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4_SQL.forEach { db.execSQL(it) }
+            }
+        }
+
+        val MIGRATION_3_4_SQL: List<String> = listOf(
+            "ALTER TABLE students ADD COLUMN billing_start INTEGER",
+            "UPDATE students SET billing_start = COALESCE(" +
+                "(SELECT MIN(year * 12 + month_paid_for) FROM payments WHERE payments.student_id = students.id), " +
+                "CAST(strftime('%Y', 'now') AS INTEGER) * 12 + CAST(strftime('%m', 'now') AS INTEGER) - 1)",
+        )
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, NAME)

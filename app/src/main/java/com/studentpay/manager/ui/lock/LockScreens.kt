@@ -20,7 +20,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -126,6 +128,17 @@ fun UnlockScreen(vm: AppViewModel) {
         }
         now = System.currentTimeMillis()
     }
+    val context = LocalContext.current
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val canBiometric = settings.biometricUnlock && remember { Biometric.isAvailable(context) }
+    val bioTitle = stringResource(R.string.biometric_title)
+    val bioCancel = stringResource(R.string.biometric_use_pin)
+    var autoTried by rememberSaveable { mutableStateOf(false) }
+    val askBiometric = { Biometric.prompt(context, bioTitle, bioCancel, onSuccess = vm::unlockWithBiometric, onFailure = {}) }
+    LaunchedEffect(canBiometric) {
+        if (canBiometric && !autoTried) { autoTried = true; askBiometric() }
+    }
+
     val remainingSec = ((lock.lockedUntilMillis - now + 999) / 1000).coerceAtLeast(0)
     val waiting = remainingSec > 0
 
@@ -142,7 +155,14 @@ fun UnlockScreen(vm: AppViewModel) {
         footnote = null,
         pinEnabled = !lock.busy && !waiting,
         onPin = vm::submitPin,
-        bottom = { TextButton(onClick = { forgot = true }) { Text(stringResource(R.string.lock_forgot)) } },
+        bottom = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (canBiometric) {
+                    TextButton(onClick = { askBiometric() }) { Text(stringResource(R.string.lock_use_biometric)) }
+                }
+                TextButton(onClick = { forgot = true }) { Text(stringResource(R.string.lock_forgot)) }
+            }
+        },
     )
     if (forgot) {
         ForgotPinDialog(onDismiss = { forgot = false }, onReset = { forgot = false; vm.resetEverything() })

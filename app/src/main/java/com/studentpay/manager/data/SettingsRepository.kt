@@ -27,6 +27,8 @@ data class AppSettings(
     val lockTimeout: LockTimeout = LockTimeout.ONE_MINUTE,
     /** FLAG_SECURE: hides content in the recent-apps screen and blocks screenshots. */
     val hideInRecents: Boolean = true,
+    /** Offer fingerprint/face unlock next to the PIN (the PIN always remains available). Off by default. */
+    val biometricUnlock: Boolean = false,
 )
 
 /** One DataStore instance per file per process - hence the top-level delegate. */
@@ -37,6 +39,7 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val THEME = stringPreferencesKey("theme")
         val LOCK_TIMEOUT = stringPreferencesKey("lock_timeout")
         val HIDE_IN_RECENTS = booleanPreferencesKey("hide_in_recents")
+        val BIOMETRIC = booleanPreferencesKey("biometric_unlock")
     }
 
     val settings: Flow<AppSettings> = store.data
@@ -47,12 +50,14 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
                 theme = p[Keys.THEME].toEnumOr(d.theme),
                 lockTimeout = p[Keys.LOCK_TIMEOUT].toEnumOr(d.lockTimeout),
                 hideInRecents = p[Keys.HIDE_IN_RECENTS] ?: d.hideInRecents,
+                biometricUnlock = p[Keys.BIOMETRIC] ?: d.biometricUnlock,
             )
         }
 
     suspend fun setTheme(mode: ThemeMode) { store.edit { it[Keys.THEME] = mode.name } }
     suspend fun setLockTimeout(t: LockTimeout) { store.edit { it[Keys.LOCK_TIMEOUT] = t.name } }
     suspend fun setHideInRecents(hide: Boolean) { store.edit { it[Keys.HIDE_IN_RECENTS] = hide } }
+    suspend fun setBiometricUnlock(on: Boolean) { store.edit { it[Keys.BIOMETRIC] = on } }
 
     private inline fun <reified E : Enum<E>> String?.toEnumOr(default: E): E =
         enumValues<E>().firstOrNull { it.name == this } ?: default

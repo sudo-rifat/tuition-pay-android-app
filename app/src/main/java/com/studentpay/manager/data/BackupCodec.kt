@@ -19,7 +19,7 @@ import org.json.JSONTokener
  *
  * {
  *   "app": "StudentPayManager", "formatVersion": 1, "exportedAt": "2026-11-25T10:00:00Z",
- *   "students": [ { "id", "name", "payment_type", "monthly_fee", "deleted_at" } ],
+ *   "students": [ { "id", "name", "payment_type", "monthly_fee", "deleted_at", "billing_start" ("YYYY-MM") } ],
  *   "payments": [ { "id", "student_id", "year", "month_paid_for", "paid_on_month", "date", "amount" } ]
  * }
  *
@@ -43,7 +43,8 @@ object BackupCodec {
                     .put("name", s.name)
                     .put("payment_type", s.type.code)
                     .put("monthly_fee", s.monthlyFee)
-                    .put("deleted_at", s.deletedAtMillis?.let { Instant.ofEpochMilli(it).toString() } ?: JSONObject.NULL),
+                    .put("deleted_at", s.deletedAtMillis?.let { Instant.ofEpochMilli(it).toString() } ?: JSONObject.NULL)
+                    .put("billing_start", s.billingStart?.let { "%04d-%02d".format(it.year, it.month + 1) } ?: JSONObject.NULL),
             )
         }
         val paymentArray = JSONArray()
@@ -104,6 +105,7 @@ object BackupCodec {
                 paymentType = o?.opt("payment_type") as? String,
                 monthlyFee = o?.optNumber("monthly_fee"),
                 deletedAtMillis = o?.optDateMillis("deleted_at"),
+                billingStartIndex = o?.optBillingStart("billing_start"),
             )
         }
         val payments = (0 until paymentArray.length()).map { i ->
@@ -132,6 +134,13 @@ object BackupCodec {
         }
         is String -> v.trim().toLongOrNull()
         else -> null
+    }
+
+    /** "YYYY-MM" -> Period index. Anything else is null. */
+    private fun JSONObject.optBillingStart(key: String): Int? {
+        val m = Regex("""^(\d{4})-(\d{2})$""").matchEntire((opt(key) as? String)?.trim().orEmpty()) ?: return null
+        val month = m.groupValues[2].toInt()
+        return if (month in 1..12) m.groupValues[1].toInt() * 12 + month - 1 else null
     }
 
     /** ISO-8601 string (legacy JS toISOString) or epoch millis. Anything unusable is null. */

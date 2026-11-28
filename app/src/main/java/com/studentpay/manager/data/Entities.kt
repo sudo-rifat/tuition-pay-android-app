@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.studentpay.manager.domain.Payment
+import com.studentpay.manager.domain.Period
 import com.studentpay.manager.domain.PaymentType
 import com.studentpay.manager.domain.Student
 
@@ -19,6 +20,8 @@ data class StudentEntity(
     @ColumnInfo(name = "monthly_fee", defaultValue = "0") val monthlyFee: Int,
     /** DB version 3. UTC epoch millis when the student was deleted; null = active. Deleting never removes payments. */
     @ColumnInfo(name = "deleted_at") val deletedAt: Long? = null,
+    /** DB version 4. First month billed, as Period.index (year*12+month); months before it are never due. */
+    @ColumnInfo(name = "billing_start") val billingStart: Int? = null,
 )
 
 /**
@@ -56,12 +59,12 @@ data class PaymentEntity(
 )
 
 internal fun StudentEntity.toDomain(): Student =
-    Student(id, name, PaymentType.fromCode(paymentType) ?: PaymentType.A, monthlyFee, deletedAt)
+    Student(id, name, PaymentType.fromCode(paymentType) ?: PaymentType.A, monthlyFee, deletedAt, billingStart?.let { Period.fromIndex(it) })
 
 internal fun PaymentEntity.toDomain(): Payment =
     Payment(id, studentId, year, monthPaidFor, paidOnMonth, paidAt, amount)
 
-internal fun Student.toEntity(): StudentEntity = StudentEntity(id, name, type.code, monthlyFee, deletedAtMillis)
+internal fun Student.toEntity(): StudentEntity = StudentEntity(id, name, type.code, monthlyFee, deletedAtMillis, billingStart?.index)
 
 internal fun Payment.toEntity(): PaymentEntity =
     PaymentEntity(id, studentId, year, monthPaidFor, paidOnMonth, paidAtMillis, amount)

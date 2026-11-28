@@ -1,5 +1,7 @@
 package com.studentpay.manager.ui.students
 
+import com.studentpay.manager.ui.shortLabel
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +27,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -42,6 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,6 +58,11 @@ import com.studentpay.manager.R
 import com.studentpay.manager.data.StudentPayRepository
 import com.studentpay.manager.domain.Dashboard
 import com.studentpay.manager.domain.MonthState
+import com.studentpay.manager.domain.Outstanding
+import com.studentpay.manager.domain.PaidIndex
+import com.studentpay.manager.domain.PaymentAmount
+import com.studentpay.manager.domain.PaymentDates
+import com.studentpay.manager.domain.StudentOutstanding
 import com.studentpay.manager.domain.Months
 import com.studentpay.manager.domain.Payment
 import com.studentpay.manager.domain.PaymentType
@@ -59,6 +72,7 @@ import com.studentpay.manager.pdf.ReportService
 import com.studentpay.manager.ui.appViewModel
 import com.studentpay.manager.ui.components.AppTopBar
 import com.studentpay.manager.ui.components.ConfirmDialog
+import com.studentpay.manager.ui.components.DateField
 import com.studentpay.manager.ui.components.EmptyState
 import com.studentpay.manager.ui.components.SectionHeader
 import com.studentpay.manager.ui.components.YearStepper
@@ -74,6 +88,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class DetailUiState(
     val isLoading: Boolean = true,
@@ -84,6 +100,10 @@ data class DetailUiState(
     val history: List<Payment> = emptyList(),
     val generating: Boolean = false,
     val deletePrompt: DeletePrompt? = null,
+    /** Unpaid months owed since the billing start (null = nothing owed). */
+    val outstanding: StudentOutstanding? = null,
+    /** The payment being edited (amount/date dialog), if any. */
+    val editing: Payment? = null,
     val error: Boolean = false,
 )
 
@@ -96,27 +116,55 @@ class StudentDetailViewModel(
     private val year = MutableStateFlow(today.year)
     private val generating = MutableStateFlow(false)
     private val deletePrompt = MutableStateFlow<DeletePrompt?>(null)
+    private val editing = MutableStateFlow<Payment?>(null)
     private val error = MutableStateFlow(false)
 
     val uiState: StateFlow<DetailUiState> = combine(
         repository.observeStudent(studentId),
         repository.observeStudentPayments(studentId),
         year,
-        combine(generating, deletePrompt, error) { g, d, e -> Triple(g, d, e) },
+        combine(generating, deletePrompt, error, editing) { g, d, e, ed -> listOf<Any?>(g, d, e, ed) },
     ) { student, payments, y, flags ->
         DetailUiState(
             isLoading = false,
             student = student,
             year = y,
-            states = if (student == null) emptyList() else Dashboard.monthStates(student.id, y, payments, today),
+            states = if (student == null) emptyList()
+            else Dashboard.monthStates(student.id, y, payments, today, student.billingStart),
             history = payments.filter { it.year == y }.sortedBy { it.monthPaidFor },
-            generating = flags.first,
-            deletePrompt = flags.second,
-            error = flags.third,
+            generating = flags[0] as Boolean,
+            deletePrompt = flags[1] as DeletePrompt?,
+            error = flags[2] as Boolean,
+            editing = flags[3] as Payment?,
+            outstanding = student?.let {
+                Outstanding.forStudent(it, PaidIndex(payments), payments.minOfOrNull { p -> p.period.index }, today)
+            },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailUiState())
 
     fun setYear(y: Int) { year.value = y }
+
+    fun startEdit(p: Payment) { editing.value = p }
+    fun cancelEdit() { editing.value = null }
+
+    /** Saves a corrected amount/date. The date keeps its original time of day if the day did not change. */
+    fun saveEdit(payment: Payment, amount: Int, date: LocalDate) {
+        val zone = ZoneId.systemDefault()
+        val now = System.currentTimeMillis()
+        if (!PaymentDates.isAllowed(date, PaymentDates.toDate(now, zone))) return
+        val millis = if (date == PaymentDates.toDate(payment.paidAtMillis, zone)) payment.paidAtMillis
+        else PaymentDates.toPaidAtMillis(date, zone, now)
+        editing.value = null
+        viewModelScope.launch {
+            try {
+                repository.updatePayment(payment.id, amount, millis)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error.value = true
+            }
+        }
+    }
 
     fun createReport(basis: ReportBasis, onReady: (String) -> Unit) {
         if (generating.value) return
@@ -220,6 +268,7 @@ fun StudentDetailScreen(studentId: Long, onBack: () -> Unit, onEdit: () -> Unit,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 item(key = "summary") { SummaryCard(student) }
+                item(key = "outstanding") { OutstandingCard(state.outstanding) }
                 item(key = "grid-header") {
                     SectionHeader(stringResource(R.string.detail_status_header), Modifier.padding(top = 8.dp))
                 }
@@ -242,7 +291,7 @@ fun StudentDetailScreen(studentId: Long, onBack: () -> Unit, onEdit: () -> Unit,
                     }
                 }
                 itemsIndexed(state.history, key = { _, p -> p.id }) { index, p ->
-                    HistoryRow(p, index, state.history.size)
+                    HistoryRow(p, index, state.history.size, onClick = { vm.startEdit(p) })
                 }
                 item(key = "report") {
                     Button(
@@ -263,6 +312,14 @@ fun StudentDetailScreen(studentId: Long, onBack: () -> Unit, onEdit: () -> Unit,
                 }
             }
         }
+    }
+
+    state.editing?.let { p ->
+        EditPaymentDialog(
+            payment = p,
+            onSave = { amount, date -> vm.saveEdit(p, amount, date) },
+            onDismiss = vm::cancelEdit,
+        )
     }
 
     state.deletePrompt?.let { prompt ->
@@ -322,7 +379,8 @@ private fun MonthTile(label: String, state: MonthState, modifier: Modifier) {
     val (bg, fg) = when (state) {
         MonthState.PAID -> status.paidContainer to status.onPaidContainer
         MonthState.DUE -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
-        MonthState.FUTURE -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+        MonthState.FUTURE, MonthState.NOT_BILLED ->
+            MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(shape = RoundedCornerShape(12.dp), color = bg, contentColor = fg, modifier = modifier.height(64.dp)) {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -331,7 +389,7 @@ private fun MonthTile(label: String, state: MonthState, modifier: Modifier) {
                 when (state) {
                     MonthState.PAID -> Icon(Icons.Default.Check, null, Modifier.size(12.dp))
                     MonthState.DUE -> Icon(Icons.Default.Warning, null, Modifier.size(12.dp))
-                    MonthState.FUTURE -> Unit
+                    MonthState.FUTURE, MonthState.NOT_BILLED -> Unit
                 }
                 Text(
                     stringResource(
@@ -339,6 +397,7 @@ private fun MonthTile(label: String, state: MonthState, modifier: Modifier) {
                             MonthState.PAID -> R.string.status_paid
                             MonthState.DUE -> R.string.status_due
                             MonthState.FUTURE -> R.string.status_upcoming
+                            MonthState.NOT_BILLED -> R.string.status_not_billed
                         },
                     ),
                     style = MaterialTheme.typography.labelSmall,
@@ -349,8 +408,9 @@ private fun MonthTile(label: String, state: MonthState, modifier: Modifier) {
 }
 
 @Composable
-private fun HistoryRow(p: Payment, index: Int, count: Int) {
+private fun HistoryRow(p: Payment, index: Int, count: Int, onClick: () -> Unit) {
     Surface(
+        onClick = onClick,
         shape = groupedShape(index, count),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
@@ -371,4 +431,81 @@ private fun HistoryRow(p: Payment, index: Int, count: Int) {
             Text(formatTaka(p.amount.toLong()), style = MaterialTheme.typography.titleSmall)
         }
     }
+}
+
+/** What this student still owes since their billing start: unpaid months and the amount at the current fee. */
+@Composable
+private fun OutstandingCard(outstanding: StudentOutstanding?) {
+    val owes = outstanding != null
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (owes) MaterialTheme.colorScheme.errorContainer else StatusTheme.colors.paidContainer,
+        contentColor = if (owes) MaterialTheme.colorScheme.onErrorContainer else StatusTheme.colors.onPaidContainer,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (outstanding == null) {
+                Text(stringResource(R.string.detail_paid_up), style = MaterialTheme.typography.titleSmall)
+            } else {
+                Text(stringResource(R.string.detail_outstanding_title), style = MaterialTheme.typography.labelLarge)
+                Text(
+                    stringResource(R.string.detail_outstanding_value, outstanding.months.size, formatTaka(outstanding.amount)),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val shown = outstanding.months.take(12).joinToString(", ") { it.shortLabel() }
+                val more = outstanding.months.size - 12
+                Text(
+                    if (more > 0) stringResource(R.string.detail_outstanding_more, shown, more) else shown,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(stringResource(R.string.detail_outstanding_note), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+/** Fix a recorded payment: its amount and the date it was received. The month it is for does not change. */
+@Composable
+private fun EditPaymentDialog(payment: Payment, onSave: (Int, LocalDate) -> Unit, onDismiss: () -> Unit) {
+    var amountText by remember(payment.id) { mutableStateOf(payment.amount.toString()) }
+    var date by remember(payment.id) { mutableStateOf(PaymentDates.toDate(payment.paidAtMillis, ZoneId.systemDefault())) }
+    val amount = PaymentAmount.parse(amountText)
+    val dateOk = PaymentDates.isAllowed(date, LocalDate.now())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.edit_payment_title, Months.FULL[payment.monthPaidFor] + " " + payment.year)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { v -> amountText = v.filter { it in '0'..'9' }.take(9) },
+                    label = { Text(stringResource(R.string.record_amount)) },
+                    prefix = { Text("\u09F3") },
+                    singleLine = true,
+                    isError = amount == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.record_date), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    DateField(date = date, onDateChange = { date = it })
+                }
+                if (!dateOk) {
+                    Text(stringResource(R.string.date_future), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    stringResource(R.string.edit_payment_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (amount != null) onSave(amount, date) }, enabled = amount != null && dateOk) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+    )
 }

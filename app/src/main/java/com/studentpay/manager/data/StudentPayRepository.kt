@@ -7,6 +7,7 @@ import com.studentpay.manager.domain.Payment
 import com.studentpay.manager.domain.PaymentEntry
 import com.studentpay.manager.domain.PaymentRules
 import com.studentpay.manager.domain.PaymentType
+import com.studentpay.manager.domain.Period
 import com.studentpay.manager.domain.Student
 import com.studentpay.manager.domain.StudentValidator
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,9 @@ class StudentPayRepository(
     /** An active student; emits null if the student does not exist or was deleted. */
     fun observeStudent(id: Long): Flow<Student?> = students.observeActiveById(id).map { it?.toDomain() }
 
+    /** Every payment (the data set is small): used for outstanding dues, which reach back to each billing start. */
+    fun observeAllPayments(): Flow<List<Payment>> = payments.observeAll().map { list -> list.map { it.toDomain() } }
+
     fun observePayments(fromYear: Int, toYear: Int): Flow<List<Payment>> =
         payments.observeYears(fromYear, toYear).map { list -> list.map { it.toDomain() } }
 
@@ -66,16 +70,20 @@ class StudentPayRepository(
 
     // ---------- students ----------
 
-    suspend fun addStudent(name: String, type: PaymentType, fee: Int): Long {
+    suspend fun addStudent(name: String, type: PaymentType, fee: Int, billingStart: Period): Long {
         requireValid(name, fee)
-        return students.insert(StudentEntity(name = name.trim(), paymentType = type.code, monthlyFee = fee))
+        return students.insert(
+            StudentEntity(name = name.trim(), paymentType = type.code, monthlyFee = fee, billingStart = billingStart.index),
+        )
     }
 
-    suspend fun updateStudent(id: Long, name: String, type: PaymentType, fee: Int) {
+    suspend fun updateStudent(id: Long, name: String, type: PaymentType, fee: Int, billingStart: Period) {
         requireValid(name, fee)
         val existing = students.get(id)
         require(existing != null && existing.deletedAt == null) { "Student $id not found" }
-        students.update(existing.copy(name = name.trim(), paymentType = type.code, monthlyFee = fee))
+        students.update(
+            existing.copy(name = name.trim(), paymentType = type.code, monthlyFee = fee, billingStart = billingStart.index),
+        )
     }
 
     /**
@@ -90,6 +98,12 @@ class StudentPayRepository(
         students.markRestored(id)
     }
 
+    /**
+     * Permanently erases a DELETED student and all of their payments. Refuses an active student. The caller must
+     * have asked for an explicit confirmation: this removes real income from every total and report.
+     */
+    suspend fun purgeStudent(id: Long): Boolean = students.purge(id) > 0
+
     // ---------- payments ----------
 
     /**
@@ -97,12 +111,18 @@ class StudentPayRepository(
      * For each entry the stored period is derived with [PaymentRules] (Type A / Type B); the amount saved is
      * [PaymentEntry.amount], which the user may have changed from the student's monthly fee. The student's fee
      * itself is not touched. A student who already has a payment for that period is skipped (never overwritten,
-     * the UNIQUE index guarantees one record). Returns the payments that were created.
+     * the UNIQUE index guarantees one record). [paidAtMillis] is the payment date (null = now).
+     * Returns the payments that were created.
      */
-    suspend fun recordPayments(entries: List<PaymentEntry>, collectionMonth: Int, collectionYear: Int): List<Payment> {
+    suspend fun recordPayments(
+        entries: List<PaymentEntry>,
+        collectionMonth: Int,
+        collectionYear: Int,
+        paidAtMillis: Long? = null,
+    ): List<Payment> {
         entries.forEach { require(it.amount in 0..StudentValidator.MAX_FEE) { "Invalid amount" } }
         return db.withTransaction {
-            val now = clock()
+            val now = paidAtMillis ?: clock()
             entries.mapNotNull { entry ->
                 val student = entry.student
                 val target = PaymentRules.targetPeriod(student.type, collectionMonth, collectionYear)
@@ -121,6 +141,12 @@ class StudentPayRepository(
                 }
             }
         }
+    }
+
+    /** Corrects a recorded payment's amount and date. The month it is for never changes. */
+    suspend fun updatePayment(paymentId: Long, amount: Int, paidAtMillis: Long): Boolean {
+        require(amount in 0..StudentValidator.MAX_FEE) { "Invalid amount" }
+        return payments.updateAmountAndDate(paymentId, amount, paidAtMillis) > 0
     }
 
     /** Reverses payments in one transaction. Returns exactly what was removed (so the UI can offer Undo). */

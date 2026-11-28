@@ -35,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +55,7 @@ import com.studentpay.manager.domain.Dashboard
 import com.studentpay.manager.domain.DashboardStats
 import com.studentpay.manager.domain.Payment
 import com.studentpay.manager.domain.PaymentAmount
+import com.studentpay.manager.domain.PaymentDates
 import com.studentpay.manager.domain.PaymentEntry
 import com.studentpay.manager.domain.PaymentType
 import com.studentpay.manager.domain.Period
@@ -60,6 +63,7 @@ import com.studentpay.manager.domain.SelectionBounds
 import com.studentpay.manager.domain.StudentMonthStatus
 import com.studentpay.manager.ui.appViewModel
 import com.studentpay.manager.ui.components.AppTopBar
+import com.studentpay.manager.ui.components.DateField
 import com.studentpay.manager.ui.components.EmptyState
 import com.studentpay.manager.ui.components.MonthYearStepper
 import com.studentpay.manager.ui.components.StatusChip
@@ -80,6 +84,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class UndoPrompt(val payments: List<Payment>, val token: Long)
 data class RecordedNotice(val count: Int, val total: Long, val token: Long)
@@ -189,15 +195,18 @@ class PaymentsViewModel(private val repository: StudentPayRepository) : ViewMode
     // ---- confirmed actions ----
 
     /** [amounts] = what the user typed per student (may differ from the monthly fee). */
-    fun confirmRecord(amounts: Map<Long, Int>) {
+    fun confirmRecord(amounts: Map<Long, Int>, date: LocalDate) {
         val state = uiState.value
         val sel = state.selected
         val entries = state.toRecord.map { PaymentEntry(it.student, amounts[it.student.id] ?: it.amount) }
         if (entries.isEmpty() || local.value.working) return
+        val now = System.currentTimeMillis()
+        if (!PaymentDates.isAllowed(date, PaymentDates.toDate(now, ZoneId.systemDefault()))) return
+        val paidAt = PaymentDates.toPaidAtMillis(date, ZoneId.systemDefault(), now)
         local.update { it.copy(working = true) }
         viewModelScope.launch {
             try {
-                val created = repository.recordPayments(entries, sel.month, sel.year)
+                val created = repository.recordPayments(entries, sel.month, sel.year, paidAt)
                 val doneIds = entries.map { it.student.id }.toSet()
                 local.update {
                     it.copy(
@@ -488,15 +497,17 @@ private fun PaymentRow(row: StudentMonthStatus, index: Int, count: Int, isSelect
 private fun RecordPaymentsDialog(
     rows: List<StudentMonthStatus>,
     working: Boolean,
-    onConfirm: (Map<Long, Int>) -> Unit,
+    onConfirm: (Map<Long, Int>, LocalDate) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var date by remember { mutableStateOf(LocalDate.now()) }
+    val dateOk = PaymentDates.isAllowed(date, LocalDate.now())
     val ids = rows.map { it.student.id }
     val texts = remember(ids) {
         mutableStateMapOf<Long, String>().also { m -> rows.forEach { m[it.student.id] = it.amount.toString() } }
     }
     val parsed = rows.associate { it.student.id to PaymentAmount.parse(texts[it.student.id].orEmpty()) }
-    val valid = rows.isNotEmpty() && parsed.values.all { it != null }
+    val valid = rows.isNotEmpty() && parsed.values.all { it != null } && dateOk
     val total = parsed.values.sumOf { (it ?: 0).toLong() }
 
     AlertDialog(
@@ -512,6 +523,13 @@ private fun RecordPaymentsDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.record_date), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    DateField(date = date, onDateChange = { date = it })
+                }
+                if (!dateOk) {
+                    Text(stringResource(R.string.date_future), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
                 rows.forEachIndexed { i, row ->
                     val id = row.student.id
                     val text = texts[id].orEmpty()
@@ -547,7 +565,7 @@ private fun RecordPaymentsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(parsed.mapValues { it.value ?: 0 }) }, enabled = valid && !working) {
+            TextButton(onClick = { onConfirm(parsed.mapValues { it.value ?: 0 }, date) }, enabled = valid && !working) {
                 if (working) CircularProgressIndicator(Modifier.width(18.dp), strokeWidth = 2.dp)
                 else Text(stringResource(R.string.record_confirm))
             }

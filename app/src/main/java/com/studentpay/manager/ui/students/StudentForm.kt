@@ -45,12 +45,15 @@ import com.studentpay.manager.data.StudentPayRepository
 import com.studentpay.manager.domain.FeeError
 import com.studentpay.manager.domain.NameError
 import com.studentpay.manager.domain.PaymentType
+import com.studentpay.manager.domain.Period
 import com.studentpay.manager.domain.Student
 import com.studentpay.manager.domain.StudentValidator
 import com.studentpay.manager.ui.appViewModel
 import com.studentpay.manager.ui.components.AppTopBar
 import com.studentpay.manager.ui.components.ConfirmDialog
 import com.studentpay.manager.ui.components.EmptyState
+import com.studentpay.manager.ui.components.MonthYearStepper
+import com.studentpay.manager.ui.todayPeriod
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,11 +80,11 @@ class StudentFormViewModel(private val repository: StudentPayRepository, private
         }
     }
 
-    fun save(name: String, type: PaymentType, fee: Int, onDone: () -> Unit) {
+    fun save(name: String, type: PaymentType, fee: Int, billingStart: Period, onDone: () -> Unit) {
         viewModelScope.launch {
             try {
-                if (studentId == 0L) repository.addStudent(name, type, fee)
-                else repository.updateStudent(studentId, name, type, fee)
+                if (studentId == 0L) repository.addStudent(name, type, fee, billingStart)
+                else repository.updateStudent(studentId, name, type, fee, billingStart)
                 onDone()
             } catch (e: CancellationException) {
                 throw e
@@ -114,7 +117,7 @@ fun StudentFormScreen(studentId: Long, onDone: () -> Unit) {
             title = stringResource(if (isNew) R.string.form_title_add else R.string.form_title_edit),
             initial = l.student,
             failed = failed,
-            onSave = { name, type, fee -> vm.save(name, type, fee, onDone) },
+            onSave = { name, type, fee, start -> vm.save(name, type, fee, start, onDone) },
             onClose = onDone,
         )
     }
@@ -125,12 +128,16 @@ private fun FormContent(
     title: String,
     initial: Student?,
     failed: Boolean,
-    onSave: (String, PaymentType, Int) -> Unit,
+    onSave: (String, PaymentType, Int, Period) -> Unit,
     onClose: () -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(initial?.name.orEmpty()) }
     var fee by rememberSaveable { mutableStateOf(initial?.monthlyFee?.toString().orEmpty()) }
     var typeCode by rememberSaveable { mutableStateOf((initial?.type ?: PaymentType.A).code) }
+    // First month this student is billed (Period.index). New students start this month.
+    var startIndex by rememberSaveable { mutableStateOf((initial?.billingStart ?: todayPeriod()).index) }
+    val today = remember { todayPeriod() }
+    val startRange = remember { Period(today.year - 10, 0)..Period(today.year + 1, 11) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -138,7 +145,8 @@ private fun FormContent(
     val type = PaymentType.fromCode(typeCode) ?: PaymentType.A
     val dirty = name != initial?.name.orEmpty() ||
         fee != initial?.monthlyFee?.toString().orEmpty() ||
-        type != (initial?.type ?: PaymentType.A)
+        type != (initial?.type ?: PaymentType.A) ||
+        startIndex != (initial?.billingStart ?: today).index
     val result = StudentValidator.validate(name, fee)
 
     fun close() {
@@ -216,6 +224,15 @@ private fun FormContent(
                 onSelect = { typeCode = PaymentType.B.code },
             )
 
+            Text(stringResource(R.string.form_billing_start), style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary)
+            MonthYearStepper(Period.fromIndex(startIndex), startRange, { startIndex = it.index })
+            Text(
+                stringResource(R.string.form_billing_start_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             if (failed) {
                 Text(stringResource(R.string.error_generic), color = MaterialTheme.colorScheme.error)
             }
@@ -226,7 +243,7 @@ private fun FormContent(
                     val f = result.fee
                     if (result.isValid && n != null && f != null && !saving) {
                         saving = true
-                        onSave(n, type, f)
+                        onSave(n, type, f, Period.fromIndex(startIndex))
                     }
                 },
                 enabled = !saving,

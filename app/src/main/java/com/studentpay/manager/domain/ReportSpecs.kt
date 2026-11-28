@@ -71,6 +71,7 @@ object ReportSpecs {
                 )
                 MonthState.DUE -> listOf(label, "Due", "-", "-")
                 MonthState.FUTURE -> listOf(label, "Upcoming", "-", "-")
+                MonthState.NOT_BILLED -> listOf(label, "Not billed", "-", "-")
             }
         },
         emptyMessage = "No payments found",

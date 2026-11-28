@@ -33,7 +33,7 @@ data class LockUiState(
  */
 class AppViewModel(
     private val pin: PinRepository,
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     private val repository: StudentPayRepository,
     private val reports: ReportService,
 ) : ViewModel() {
@@ -104,6 +104,13 @@ class AppViewModel(
         }
     }
 
+    /** The system fingerprint/face prompt succeeded. Only the lock screen calls this, and only if the user enabled it. */
+    fun unlockWithBiometric() {
+        if (!settings.value.biometricUnlock) return
+        unlocked.value = true
+        _lock.value = LockUiState()
+    }
+
     fun createPin(newPin: String) {
         viewModelScope.launch {
             pin.setPin(newPin)
@@ -130,6 +137,7 @@ class AppViewModel(
                 repository.eraseAll()
                 reports.clearCache()
                 pin.clear()
+                settingsRepository.setBiometricUnlock(false) // a reset starts from a clean, PIN-only state
                 unlocked.value = false
                 _lock.value = LockUiState()
             } catch (e: CancellationException) {

@@ -1,11 +1,11 @@
 # Student Pay Manager (native Android)
 
 Offline tuition-fee manager for private tutors. Kotlin · Jetpack Compose · Material 3 · MVVM · Room · DataStore ·
-Navigation Compose. No network permission, no third-party libraries beyond AndroidX.
+Navigation Compose. No network permission (only the optional `USE_BIOMETRIC`), no third-party libraries beyond AndroidX.
 
 ## Read this first: what has and has not been verified
 
-**Verified here (compiled and executed, 78 tests passing):** the whole domain layer (payment rules, dashboard maths,
+**Verified here (compiled and executed, 91 tests passing):** the whole domain layer (payment rules, dashboard maths,
 reports and PDF content, validation, PIN policy/hash/lock-out, backup validation), the JSON backup codec, and the
 migration path *from the real old `db.js`* (old data → export script → importer).
 
@@ -86,16 +86,46 @@ disappeared from every total. Now **Delete hides the student but keeps every pay
 - Monthly report lists a deleted student only for months they actually paid (marked "(deleted)"), never as *due*;
   Yearly report and backups are unaffected;
 - Settings → **Deleted students** shows each one with the total received and a **Restore** button.
-The delete dialog says exactly this and states how much was received. There is no permanent-delete button on
-purpose; the only way to erase everything is the "Forgot PIN" reset or restoring another backup.
+The delete dialog says exactly this and states how much was received.
+**Delete forever** exists, but only on a student who is *already deleted*, on the Deleted students screen. It shows how
+much money and how many payments will vanish from Home, every report and future backups, and requires typing
+`DELETE`. The database query itself refuses an active student.
+
+## Dates, corrections and dues
+- **Payment date:** the Record window has a date (today by default). Pick an earlier day if the money arrived before you
+  entered it; future dates are refused. A past day is stored at noon local time so it shows as that day everywhere;
+  "today" keeps the real time.
+- **Edit a recorded payment:** open the student, tap a payment in *Payments in <year>*, change its amount and/or date.
+  The month it is for never changes (that would change Type A/B meaning); remove and re-record for that.
+- **Billing start:** every student has a *Billing starts from* month (new students: this month). Months before it are
+  "Not billed", never due. Existing students were given the month of their first payment (else the current month) by
+  the migration, and imported data is treated the same way; edit the student to set an earlier start if they owed
+  earlier months.
+- **Outstanding:** unpaid months from the billing start up to what would be collected today (Type A: this month;
+  Type B: last month), at the student's *current* fee (an unpaid month has no recorded amount yet). Shown on the
+  student, as a banner on Home (tap for the per-student list, biggest first) and as "Still to collect this month".
+  Deleted students owe nothing. This does not change Home's per-month Due list, which is as before.
+- **Home chart:** money received (Collected basis) in each month of the selected year; the selected month is
+  highlighted. A plain Canvas, no chart library.
+
+## Fingerprint unlock and sharing
+- **Fingerprint:** optional (Settings → Unlock with fingerprint), off by default, Android 10+ with a strong biometric
+  enrolled (uses the platform `BiometricPrompt`, no library). Turning it on asks for a fingerprint first. The PIN
+  always works, "Forgot PIN" still erases everything and also turns fingerprint off. It adds one normal permission,
+  `USE_BIOMETRIC`; there is still no internet permission.
+- **Share:** the PDF preview has *Share* (WhatsApp, email, …) next to *Save PDF*. It uses a `FileProvider` that exposes
+  only `cache/reports/`, read-only, for the one file being shared. Sharing is an action you start; the file leaves the
+  app only to the app you pick.
 
 ## Database versions
-v1 = students + payments. **v3 = `students.deleted_at`** (nullable; `MIGRATION_2_3`: one `ALTER TABLE`, every
+v1 = students + payments. **v4 = `students.billing_start`** (nullable `INTEGER`, year*12+month; `MIGRATION_3_4`: add
+the column and backfill with each student's first payment month, else the current month; the SQL was run against real
+SQLite, as were the new edit/purge queries). **v3 = `students.deleted_at`** (nullable; `MIGRATION_2_3`: one `ALTER TABLE`, every
 existing student stays active; SQL and the new queries were run against real SQLite, including delete → totals →
 restore). **v2 = `payments.amount`** (Room migration `MIGRATION_1_2`: add the column, backfill from
 the student's fee; its SQL was run against a real SQLite with the v1 schema, including orphan rows, and keeps the
 unique index and cascade). If you never installed a v1 build, nothing is migrated. Room writes `app/schemas/*.json`
-on the first build; **commit the new `3.json` next to `2.json`**, and add a `MigrationTestHelper` test for the next
+on the first build; **commit the new `4.json` next to `3.json`**, and add a `MigrationTestHelper` test for the next
 schema change.
 
 ## Moving your old data (two ways)
@@ -118,7 +148,10 @@ legacy-export/  export script, real sample output, patched copy of the old app
 ## Device QA checklist (not run: no device available)
 First run PIN setup · wrong PIN waits · relaunch asks PIN · Change PIN · Forgot PIN erase · add/edit/delete student (check the income stays on Home, in the Monthly/Yearly PDFs, and the student appears under
 Settings → Deleted students; then Restore) ·
-select several students → Record (change an amount, check the saved amount on Home/PDF) → Remove → Undo ·
+select several students → Record (change an amount, pick an earlier date, check both on the student's history and
+the PDFs) → edit a payment → Remove → Undo · outstanding banner/list/student card vs your own count (also after
+editing a billing start) · fingerprint on/off, cancel falls back to PIN, rotate while the prompt is open ·
+Share a PDF to WhatsApp · Home chart in dark theme · Delete a student, Restore, Delete again then Delete forever ·
 Collected vs Actual PDFs for a Type B student around December/January · Type A and Type B in January and December · Home numbers change with month/year · due filter ·
 student detail grid · three PDFs preview and save (include a Bengali name and 60+ students for multi-page) ·
 export then restore (and a restore of the sample in `legacy-export/`) · airplane mode · rotate · dark theme ·

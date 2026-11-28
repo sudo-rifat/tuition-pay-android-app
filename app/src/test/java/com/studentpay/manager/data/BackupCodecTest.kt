@@ -4,6 +4,7 @@ import com.studentpay.manager.domain.BackupFormatError
 import com.studentpay.manager.domain.BackupFormatException
 import com.studentpay.manager.domain.BackupValidator
 import com.studentpay.manager.domain.Payment
+import com.studentpay.manager.domain.Period
 import com.studentpay.manager.domain.PaymentType
 import com.studentpay.manager.domain.Student
 import org.junit.Assert.assertEquals
@@ -50,7 +51,10 @@ class BackupCodecTest {
     }
 
     @Test fun roundTripKeepsEverything() {
-        val students = listOf(Student(5, "Rafi \"Q\" Ahmed", PaymentType.A, 500), Student(8, "মিনা", PaymentType.B, 0))
+        val students = listOf(
+            Student(5, "Rafi \"Q\" Ahmed", PaymentType.A, 500, billingStart = Period(2026, 0)),
+            Student(8, "মিনা", PaymentType.B, 0, billingStart = Period(2025, 10)),
+        )
         val payments = listOf(Payment(1, 5, 2026, 1, 1, 1_772_668_800_000L, 1000), Payment(2, 8, 2025, 11, null, 1_772_668_800_123L, 0))
         val json = BackupCodec.encode(students, payments, 1_772_668_800_000L)
         val (rs, rp) = BackupCodec.decode(json)
@@ -70,6 +74,29 @@ class BackupCodecTest {
         assertEquals(1_772_668_800_000L, plan.students[1].deletedAtMillis)
         assertEquals(650, plan.payments[0].amount)              // the deleted student's income survives the round trip
         assertFalse(plan.summary.hasProblems)
+    }
+
+    @Test fun billingStartIsKeptOrDerivedFromTheFirstPayment() {
+        // Exported value is kept ...
+        val (rs, rp) = BackupCodec.decode(BackupCodec.encode(listOf(Student(1, "A", PaymentType.A, 5, billingStart = Period(2024, 6))), emptyList(), 1L))
+        assertEquals(Period(2024, 6), BackupValidator.validate(rs, rp, 1L).students[0].billingStart)
+        // ... a legacy file has none: start = month of the student's earliest payment, else the import month.
+        val (ls, lp) = BackupCodec.decode(legacy)
+        val plan = BackupValidator.validate(ls, lp, 1_785_000_000_000L)    // import: 2026-07
+        assertEquals(Period(2026, 9), plan.students[0].billingStart)           // Rafi: first payment is for Oct 2026
+        assertEquals(Period(2025, 11), plan.students[1].billingStart)          // Mina: first payment is for Dec 2025
+        assertEquals(Period(2026, 6), plan.students[2].billingStart)           // no payments -> import month
+        assertEquals(3, plan.summary.startsDefaulted)
+        // A missing billing start alone is informational, not a problem:
+        val (cs, cp) = BackupCodec.decode("{\"students\":[{\"id\":1,\"name\":\"A\",\"payment_type\":\"A\",\"monthly_fee\":5}],\"payments\":[{\"student_id\":1,\"year\":2026,\"month_paid_for\":0,\"date\":\"2026-01-05T00:00:00Z\",\"amount\":5}]}")
+        val clean = BackupValidator.validate(cs, cp, 1L)
+        assertEquals(1, clean.summary.startsDefaulted)
+        assertFalse(clean.summary.hasProblems)
+    }
+
+    @Test fun malformedBillingStartIsIgnored() {
+        val (rs, _) = BackupCodec.decode("{\"students\":[{\"id\":1,\"name\":\"A\",\"payment_type\":\"A\",\"billing_start\":\"2026-13\"},{\"id\":2,\"name\":\"B\",\"payment_type\":\"A\",\"billing_start\":\"soon\"}]}")
+        assertTrue(rs.all { it.billingStartIndex == null })
     }
 
     @Test fun legacyFilesHaveNoDeletedStudents() {

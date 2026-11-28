@@ -89,7 +89,7 @@ object Reports {
     fun student(student: Student, payments: Collection<Payment>, year: Int, today: Period): StudentReport {
         val mine = payments.filter { it.studentId == student.id && it.year == year }
         val byMonth = mine.associateBy { it.monthPaidFor }
-        val states = Dashboard.monthStates(student.id, year, mine, today)
+        val states = Dashboard.monthStates(student.id, year, mine, today, student.billingStart)
         val months = (0..11).map { m ->
             StudentReportMonth(m, states[m], byMonth[m]?.paidAtMillis, byMonth[m]?.amount)
         }

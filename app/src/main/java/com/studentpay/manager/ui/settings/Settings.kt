@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -50,6 +51,7 @@ import com.studentpay.manager.domain.ImportPlan
 import com.studentpay.manager.ui.AppViewModel
 import com.studentpay.manager.ui.appViewModel
 import com.studentpay.manager.ui.components.AppTopBar
+import com.studentpay.manager.ui.lock.Biometric
 import com.studentpay.manager.ui.components.SectionHeader
 import com.studentpay.manager.ui.components.groupedShape
 import java.time.LocalDate
@@ -96,6 +98,7 @@ class SettingsViewModel(
     fun setTheme(m: ThemeMode) { viewModelScope.launch { settingsRepository.setTheme(m) } }
     fun setLockTimeout(t: LockTimeout) { viewModelScope.launch { settingsRepository.setLockTimeout(t) } }
     fun setHideInRecents(v: Boolean) { viewModelScope.launch { settingsRepository.setHideInRecents(v) } }
+    fun setBiometric(v: Boolean) { viewModelScope.launch { settingsRepository.setBiometricUnlock(v) } }
 
     fun exportTo(uri: android.net.Uri) {
         viewModelScope.launch {
@@ -157,6 +160,10 @@ fun SettingsScreen(appVm: AppViewModel, onChangePin: () -> Unit, onHelp: () -> U
     val vm = appViewModel { SettingsViewModel(it.settings, it.backup, it.repository) }
     val state by vm.uiState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val canBiometric = remember { Biometric.isAvailable(context) }
+    val bioTitle = stringResource(R.string.biometric_enable_title)
+    val bioCancel = stringResource(R.string.action_cancel)
     var themeDialog by remember { mutableStateOf(false) }
     var timeoutDialog by remember { mutableStateOf(false) }
 
@@ -179,13 +186,26 @@ fun SettingsScreen(appVm: AppViewModel, onChangePin: () -> Unit, onHelp: () -> U
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
             SectionHeader(stringResource(R.string.settings_security))
             Group {
-                Row2(0, 4, stringResource(R.string.settings_change_pin), null, onClick = onChangePin)
-                Row2(1, 4, stringResource(R.string.settings_lock_after), timeoutLabel(state.settings.lockTimeout),
+                val n = if (canBiometric) 5 else 4
+                Row2(0, n, stringResource(R.string.settings_change_pin), null, onClick = onChangePin)
+                Row2(1, n, stringResource(R.string.settings_lock_after), timeoutLabel(state.settings.lockTimeout),
                     onClick = { timeoutDialog = true })
-                Row2(2, 4, stringResource(R.string.settings_hide_recents), stringResource(R.string.settings_hide_recents_desc),
+                if (canBiometric) {
+                    Row2(2, n, stringResource(R.string.settings_biometric), stringResource(R.string.settings_biometric_desc),
+                        trailing = { Switch(checked = state.settings.biometricUnlock, onCheckedChange = null) },
+                        onClick = {
+                            if (state.settings.biometricUnlock) {
+                                vm.setBiometric(false)
+                            } else {
+                                // Turning it on proves a fingerprint is enrolled and that the person holding the phone is enrolled.
+                                Biometric.prompt(context, bioTitle, bioCancel, onSuccess = { vm.setBiometric(true) }, onFailure = {})
+                            }
+                        })
+                }
+                Row2(n - 2, n, stringResource(R.string.settings_hide_recents), stringResource(R.string.settings_hide_recents_desc),
                     trailing = { Switch(checked = state.settings.hideInRecents, onCheckedChange = null) },
                     onClick = { vm.setHideInRecents(!state.settings.hideInRecents) })
-                Row2(3, 4, stringResource(R.string.settings_lock_now), null, onClick = { appVm.lockNow() })
+                Row2(n - 1, n, stringResource(R.string.settings_lock_now), null, onClick = { appVm.lockNow() })
             }
 
             SectionHeader(stringResource(R.string.settings_appearance), Modifier.padding(top = 8.dp))
