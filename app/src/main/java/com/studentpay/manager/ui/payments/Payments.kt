@@ -16,7 +16,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,6 +68,7 @@ import com.studentpay.manager.domain.StudentMonthStatus
 import com.studentpay.manager.ui.appViewModel
 import com.studentpay.manager.ui.components.AppTopBar
 import com.studentpay.manager.ui.components.DateField
+import com.studentpay.manager.ui.components.EditPaymentDialog
 import com.studentpay.manager.ui.components.EmptyState
 import com.studentpay.manager.ui.components.MonthYearStepper
 import com.studentpay.manager.ui.components.StatusChip
@@ -90,6 +95,9 @@ import java.time.ZoneId
 data class UndoPrompt(val payments: List<Payment>, val token: Long)
 data class RecordedNotice(val count: Int, val total: Long, val token: Long)
 
+/** A recorded payment being corrected (amount/date), with the student's name for the dialog title. */
+data class EditTarget(val payment: Payment, val studentName: String)
+
 enum class PaymentDialog { RECORD, REMOVE }
 
 private data class Local(
@@ -98,6 +106,9 @@ private data class Local(
     val working: Boolean = false,
     val undo: UndoPrompt? = null,
     val recorded: RecordedNotice? = null,
+    val editing: EditTarget? = null,
+    /** Token of the last successful edit (one-shot "Payment updated" notice). */
+    val updatedToken: Long? = null,
     val error: Boolean = false,
 )
 
@@ -116,6 +127,8 @@ data class PaymentsUiState(
     val working: Boolean = false,
     val undo: UndoPrompt? = null,
     val recorded: RecordedNotice? = null,
+    val editing: EditTarget? = null,
+    val updatedToken: Long? = null,
     val error: Boolean = false,
 ) {
     /** Selected students who are NOT paid yet: what "Record" would act on. */
@@ -160,7 +173,7 @@ class PaymentsViewModel(private val repository: StudentPayRepository) : ViewMode
     val uiState: StateFlow<PaymentsUiState> = combine(base, local) { b, l ->
         b.copy(
             selectedIds = l.selectedIds, dialog = l.dialog, working = l.working,
-            undo = l.undo, recorded = l.recorded, error = l.error,
+            undo = l.undo, recorded = l.recorded, editing = l.editing, updatedToken = l.updatedToken, error = l.error,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PaymentsUiState())
 
@@ -266,6 +279,36 @@ class PaymentsViewModel(private val repository: StudentPayRepository) : ViewMode
         }
     }
 
+    // ---- correcting an already recorded payment (same dialog as on the student's page) ----
+
+    fun startEdit(row: StudentMonthStatus) {
+        val p = row.payment ?: return
+        local.update { it.copy(editing = EditTarget(p, row.student.name)) }
+    }
+
+    fun cancelEdit() = local.update { it.copy(editing = null) }
+
+    /** Only the amount and the date change; the month the payment is for never does. */
+    fun saveEdit(target: EditTarget, amount: Int, date: LocalDate) {
+        val zone = ZoneId.systemDefault()
+        val now = System.currentTimeMillis()
+        if (!PaymentDates.isAllowed(date, PaymentDates.toDate(now, zone))) return
+        val millis = PaymentDates.editedPaidAtMillis(target.payment.paidAtMillis, date, zone, now)
+        local.update { it.copy(editing = null) }
+        viewModelScope.launch {
+            try {
+                repository.updatePayment(target.payment.id, amount, millis)
+                local.update { it.copy(updatedToken = ++token) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                local.update { it.copy(error = true) }
+            }
+        }
+    }
+
+    fun updatedShown() = local.update { it.copy(updatedToken = null) }
+
     fun undoDismissed() = local.update { it.copy(undo = null) }
     fun recordedShown() = local.update { it.copy(recorded = null) }
     fun errorShown() = local.update { it.copy(error = false) }
@@ -292,6 +335,10 @@ fun PaymentsScreen(onAddStudent: () -> Unit) {
     val recordedText = recorded?.let { stringResource(R.string.payments_recorded, it.count, formatTaka(it.total)) }
     LaunchedEffect(recorded?.token) {
         if (recordedText != null) { snackbar.showSnackbar(recordedText); vm.recordedShown() }
+    }
+    val updatedText = stringResource(R.string.payments_updated)
+    LaunchedEffect(state.updatedToken) {
+        if (state.updatedToken != null) { snackbar.showSnackbar(updatedText); vm.updatedShown() }
     }
     val errorText = stringResource(R.string.error_generic)
     LaunchedEffect(state.error) {
@@ -394,10 +441,20 @@ fun PaymentsScreen(onAddStudent: () -> Unit) {
                         count = state.rows.size,
                         isSelected = row.student.id in state.selectedIds,
                         onToggle = { vm.toggle(row.student.id) },
+                        onEdit = if (row.payment != null) ({ vm.startEdit(row) }) else null,
                     )
                 }
             }
         }
+    }
+
+    state.editing?.let { target ->
+        EditPaymentDialog(
+            payment = target.payment,
+            studentName = target.studentName,
+            onSave = { amount, date -> vm.saveEdit(target, amount, date) },
+            onDismiss = vm::cancelEdit,
+        )
     }
 
     when (state.dialog) {
@@ -453,7 +510,15 @@ private fun SelectionBar(
 }
 
 @Composable
-private fun PaymentRow(row: StudentMonthStatus, index: Int, count: Int, isSelected: Boolean, onToggle: () -> Unit) {
+private fun PaymentRow(
+    row: StudentMonthStatus,
+    index: Int,
+    count: Int,
+    isSelected: Boolean,
+    onToggle: () -> Unit,
+    /** Null for unpaid rows (nothing to correct yet). */
+    onEdit: (() -> Unit)?,
+) {
     Surface(
         shape = groupedShape(index, count),
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -483,6 +548,11 @@ private fun PaymentRow(row: StudentMonthStatus, index: Int, count: Int, isSelect
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
+            }
+            if (onEdit != null) {
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_payment_cd, row.student.name))
+                }
             }
             StatusChip(row.isPaid)
         }

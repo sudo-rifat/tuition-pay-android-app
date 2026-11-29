@@ -73,6 +73,7 @@ import com.studentpay.manager.ui.appViewModel
 import com.studentpay.manager.ui.components.AppTopBar
 import com.studentpay.manager.ui.components.ConfirmDialog
 import com.studentpay.manager.ui.components.DateField
+import com.studentpay.manager.ui.components.EditPaymentDialog
 import com.studentpay.manager.ui.components.EmptyState
 import com.studentpay.manager.ui.components.SectionHeader
 import com.studentpay.manager.ui.components.YearStepper
@@ -152,8 +153,7 @@ class StudentDetailViewModel(
         val zone = ZoneId.systemDefault()
         val now = System.currentTimeMillis()
         if (!PaymentDates.isAllowed(date, PaymentDates.toDate(now, zone))) return
-        val millis = if (date == PaymentDates.toDate(payment.paidAtMillis, zone)) payment.paidAtMillis
-        else PaymentDates.toPaidAtMillis(date, zone, now)
+        val millis = PaymentDates.editedPaidAtMillis(payment.paidAtMillis, date, zone, now)
         editing.value = null
         viewModelScope.launch {
             try {
@@ -463,49 +463,4 @@ private fun OutstandingCard(outstanding: StudentOutstanding?) {
             }
         }
     }
-}
-
-/** Fix a recorded payment: its amount and the date it was received. The month it is for does not change. */
-@Composable
-private fun EditPaymentDialog(payment: Payment, onSave: (Int, LocalDate) -> Unit, onDismiss: () -> Unit) {
-    var amountText by remember(payment.id) { mutableStateOf(payment.amount.toString()) }
-    var date by remember(payment.id) { mutableStateOf(PaymentDates.toDate(payment.paidAtMillis, ZoneId.systemDefault())) }
-    val amount = PaymentAmount.parse(amountText)
-    val dateOk = PaymentDates.isAllowed(date, LocalDate.now())
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.edit_payment_title, Months.FULL[payment.monthPaidFor] + " " + payment.year)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { v -> amountText = v.filter { it in '0'..'9' }.take(9) },
-                    label = { Text(stringResource(R.string.record_amount)) },
-                    prefix = { Text("\u09F3") },
-                    singleLine = true,
-                    isError = amount == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.record_date), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    DateField(date = date, onDateChange = { date = it })
-                }
-                if (!dateOk) {
-                    Text(stringResource(R.string.date_future), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                Text(
-                    stringResource(R.string.edit_payment_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { if (amount != null) onSave(amount, date) }, enabled = amount != null && dateOk) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
-    )
 }

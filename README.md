@@ -5,7 +5,7 @@ Navigation Compose. No network permission (only the optional `USE_BIOMETRIC`), n
 
 ## Read this first: what has and has not been verified
 
-**Verified here (compiled and executed, 91 tests passing):** the whole domain layer (payment rules, dashboard maths,
+**Verified here (compiled and executed, 95 tests passing):** the whole domain layer (payment rules, dashboard maths,
 reports and PDF content, validation, PIN policy/hash/lock-out, backup validation), the JSON backup codec, and the
 migration path *from the real old `db.js`* (old data → export script → importer).
 
@@ -95,8 +95,10 @@ much money and how many payments will vanish from Home, every report and future 
 - **Payment date:** the Record window has a date (today by default). Pick an earlier day if the money arrived before you
   entered it; future dates are refused. A past day is stored at noon local time so it shows as that day everywhere;
   "today" keeps the real time.
-- **Edit a recorded payment:** open the student, tap a payment in *Payments in <year>*, change its amount and/or date.
-  The month it is for never changes (that would change Type A/B meaning); remove and re-record for that.
+- **Edit a recorded payment:** from the **Payments screen** (pencil icon on any paid student) or from the student's page
+  (tap a payment in *Payments in <year>*). Both open the same dialog: change the amount and/or the date. If the day is
+  unchanged the original time is kept. The month it is for never changes (that would change Type A/B meaning); remove
+  and re-record for that. Everything (Home, reports, outstanding) updates immediately.
 - **Billing start:** every student has a *Billing starts from* month (new students: this month). Months before it are
   "Not billed", never due. Existing students were given the month of their first payment (else the current month) by
   the migration, and imported data is treated the same way; edit the student to set an earlier start if they owed
@@ -149,7 +151,7 @@ legacy-export/  export script, real sample output, patched copy of the old app
 First run PIN setup · wrong PIN waits · relaunch asks PIN · Change PIN · Forgot PIN erase · add/edit/delete student (check the income stays on Home, in the Monthly/Yearly PDFs, and the student appears under
 Settings → Deleted students; then Restore) ·
 select several students → Record (change an amount, pick an earlier date, check both on the student's history and
-the PDFs) → edit a payment → Remove → Undo · outstanding banner/list/student card vs your own count (also after
+the PDFs) → edit a payment from the pencil on the Payments screen and from the student's page → Remove → Undo · outstanding banner/list/student card vs your own count (also after
 editing a billing start) · fingerprint on/off, cancel falls back to PIN, rotate while the prompt is open ·
 Share a PDF to WhatsApp · Home chart in dark theme · Delete a student, Restore, Delete again then Delete forever ·
 Collected vs Actual PDFs for a Type B student around December/January · Type A and Type B in January and December · Home numbers change with month/year · due filter ·

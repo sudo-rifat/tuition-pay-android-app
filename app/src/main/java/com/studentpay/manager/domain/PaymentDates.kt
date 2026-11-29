@@ -18,6 +18,13 @@ object PaymentDates {
     fun isAllowed(date: LocalDate, today: LocalDate): Boolean = !date.isAfter(today)
 
     /**
+     * The instant to store after EDITING a payment's date: if the day did not change, the original instant (and its
+     * time of day) is kept; otherwise the same rule as a new payment. One rule for every screen that edits payments.
+     */
+    fun editedPaidAtMillis(originalMillis: Long, newDate: LocalDate, zone: ZoneId, nowMillis: Long): Long =
+        if (newDate == toDate(originalMillis, zone)) originalMillis else toPaidAtMillis(newDate, zone, nowMillis)
+
+    /**
      * What to store for [date]: today keeps the real time, any other day is stored at noon local time so it shows as
      * that day in every time zone offset and across daylight-saving changes.
      */

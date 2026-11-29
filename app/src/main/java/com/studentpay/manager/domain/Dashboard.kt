@@ -22,6 +22,8 @@ data class StudentMonthStatus(
     val isPaid: Boolean,
     /** Recorded amount if paid; otherwise the student's current fee (what ticking would record). */
     val amount: Int,
+    /** The recorded payment when [isPaid] (so it can be edited), else null. */
+    val payment: Payment? = null,
 )
 
 data class DashboardStats(
@@ -70,7 +72,7 @@ object Dashboard {
             } else {
                 dueTotal += s.monthlyFee
             }
-            StudentMonthStatus(s, target, payment != null, payment?.amount ?: s.monthlyFee)
+            StudentMonthStatus(s, target, payment != null, payment?.amount ?: s.monthlyFee, payment)
         }
         // Deleted students are not listed or counted, but what they paid still counts as income.
         var fromDeleted = 0L
